@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Depro Birthday Runner — Single‑File, Touch Controls, Easy Mode</title>
+  <style>
+    :root{ --ink:#0b1220; --bg:#eaf6ff; --brand:#2563eb; --muted:#eef2f7; --danger:#e11d48; }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:system-ui,Segoe UI,Roboto,Arial;color:var(--ink);background:var(--bg)}
+    .wrap{display:flex;flex-direction:column;gap:12px;align-items:center;padding:14px}
+    .card{width:100%;max-width:980px;background:#fff;border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.08);padding:14px}
+    h1{font-size:clamp(18px,4vw,26px);margin:6px 0 6px}
+    .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+    button{padding:10px 14px;border:0;border-radius:12px;font-weight:700;cursor:pointer}
+    .btn{background:var(--brand);color:#fff}
+    .btn-ghost{background:#f1f5f9}
+    .btn-danger{background:var(--danger);color:#fff}
+    .note{font-size:12px;opacity:.85}
+
+    canvas{width:100%;height:auto;display:block;background:linear-gradient(#87ceeb,#b9e7ff 60%);border-radius:16px;box-shadow:inset 0 -8px 0 rgba(0,0,0,.05);touch-action:manipulation}
+
+    .hud{position:fixed;top:10px;left:50%;transform:translateX(-50%);width:min(94vw,980px);display:flex;justify-content:space-between;pointer-events:none;color:#0b1220;font-weight:800;text-shadow:0 2px 0 rgba(255,255,255,.7)}
+    .pill{background:rgba(255,255,255,.85);border-radius:999px;padding:6px 10px;margin:4px;pointer-events:auto;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+
+    /* On-screen controls */
+    .controls{position:fixed;inset:0;pointer-events:none}
+    .pad{position:fixed;bottom:14px;display:flex;gap:10px;pointer-events:auto}
+    #pad-left{left:14px}
+    #pad-right{right:14px}
+    .cbtn{min-width:70px;min-height:70px;border-radius:16px;background:rgba(17,24,39,.85);color:#fff;font-size:18px;box-shadow:0 10px 20px rgba(0,0,0,.25);user-select:none}
+    .cbtn:active{transform:translateY(1px)}
+
+    .overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.25)}
+    .panel{background:#fff;border-radius:16px;padding:16px;width:min(92vw,440px);text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.15)}
+    .hide{display:none !important}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card" id="setup">
+      <h1>🎮 Depro Birthday Runner</h1>
+      <p class="note">Tap <b>Embed Photo</b> to lock Depro's image into this file, then <b>Export Single‑File Game</b> to download a giftable HTML. At 500 points the game ends and wishes Happy Birthday with his photo.</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <button class="btn" id="embedBtn">📷 Embed Photo</button>
+        <button class="btn-ghost" id="clearBtn">Reset Photo</button>
+        <button class="btn" id="startBtn">Start Game</button>
+        <button class="btn-ghost" id="exportBtn">⬇️ Export Single‑File Game</button>
+      </div>
+      <div id="err" class="note" style="color:var(--danger);margin-top:6px"></div>
+    </div>
+
+    <canvas id="game" height="560"></canvas>
+  </div>
+
+  <div class="hud">
+    <div class="pill">Score: <span id="score">0</span></div>
+    <div class="pill">Best: <span id="best">0</span></div>
+  </div>
+
+  <!-- Touch Controls -->
+  <div class="controls">
+    <div id="pad-left" class="pad">
+      <button id="btnJump" class="cbtn">JUMP</button>
+    </div>
+    <div id="pad-right" class="pad">
+      <button id="btnLeft" class="cbtn">◄</button>
+      <button id="btnRight" class="cbtn">►</button>
+    </div>
+  </div>
+
+  <div id="modal" class="overlay"><div class="panel" id="panel"></div></div>
+
+<script>
+(function(){
+  // ======= Image data (embedded) =======
+  // Placeholder until you embed a real photo. We'll store user's pick in localStorage too.
+  let playerDataURL = localStorage.getItem('depro_player_img') || (
+    'data:image/svg+xml;utf8,' + encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="220">\n`+
+      `<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#a5b4fc"/><stop offset="1" stop-color="#93c5fd"/></linearGradient></defs>\n`+
+      `<rect width="100%" height="100%" fill="url(#g)"/>\n`+
+      `<text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="Arial" font-size="16" fill="#1f2937">Embed Depro Photo</text>\n`+
+      `</svg>`)
+  );
+
+  const dpr = Math.max(1, window.devicePixelRatio||1);
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+  const startBtn = document.getElementById('startBtn');
+  const embedBtn = document.getElementById('embedBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const exportBtn = document.getElementById('exportBtn');
+  const setupCard = document.getElementById('setup');
+  const errEl = document.getElementById('err');
+  const modal = document.getElementById('modal');
+  const panel = document.getElementById('panel');
+
+  const btnJump = document.getElementById('btnJump');
+  const btnLeft = document.getElementById('btnLeft');
+  const btnRight = document.getElementById('btnRight');
+
+  // Responsive canvas
+  let W=980, H=560;
+  function resize(){
+    const maxW = Math.min(980, window.innerWidth-28);
+    W = maxW; H = Math.round(W*9/16);
+    canvas.style.width=W+'px'; canvas.style.height=H+'px';
+    canvas.width=Math.round(W*dpr); canvas.height=Math.round(H*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  resize(); window.addEventListener('resize', resize);
+
+  // Game state
+  let running=false, gameOver=false;
+  let tPrev=0, speed=3.4, gravity=0.60, jumpVel=-14.2; // easier
+  let score=0, best=+localStorage.getItem('depro_best')||0; bestEl.textContent=best;
+  const finishScore = 500;
+
+  const groundY = ()=> Math.round(H*0.80);
+
+  // Player
+  const playerImg = new Image(); playerImg.src = playerDataURL;
+  const player = { x: 90, y: 0, w: 90, h: 110, vx:0, vy:0, onGround:false };
+  const maxVX = 4.2; const accel = 0.5; const friction = 0.85;
+
+  // QoL jump: coyote time + jump buffer
+  let coyoteMs=120, coyoteLeft=0, jumpBufferMs=140, jumpBuffered=false;
+
+  // Obstacles (easier): slower, smaller, more spaced
+  const obstacles=[]; let nextSpawn=0;
+  function spawnObstacle(){
+    const w = 28 + Math.random()*26; // 28..54
+    const h = 24 + Math.random()*42; // 24..66
+    const y = groundY()-h;
+    obstacles.push({x: W+20, y, w, h});
+  }
+
+  // Clouds
+  const clouds=[]; function spawnCloud(){ const s=40+Math.random()*80; clouds.push({x:Math.random()*W,y:40+Math.random()*H*0.4,w:s*1.6,h:s,v:0.6+Math.random()*0.8}); }
+
+  function drawBackground(){
+    ctx.fillStyle='#6ddc5c'; ctx.fillRect(0, groundY(), W, H-groundY());
+    ctx.fillStyle='#3aab2c'; ctx.fillRect(0, groundY()+12, W, 8);
+    ctx.fillStyle='rgba(255,255,255,.9)'; clouds.forEach(c=>{ c.x-=c.v; if(c.x+c.w<-50){ c.x=W+Math.random()*200; c.y=40+Math.random()*H*0.4; } roundRect(c.x,c.y,c.w,c.h,20,true,false); });
+  }
+  function roundRect(x,y,w,h,r,fill,stroke){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); if(fill) ctx.fill(); if(stroke) ctx.stroke(); }
+
+  function reset(){
+    running=true; gameOver=false; score=0; speed=3.4; player.vx=0; player.vy=0;
+    player.y=groundY()-player.h; player.onGround=true; obstacles.length=0; clouds.length=0; nextSpawn=0; tPrev=0;
+    for(let i=0;i<3;i++) spawnCloud();
+  }
+
+  function openPanel(html){ panel.innerHTML=html; modal.style.display='flex'; }
+  function closePanel(){ modal.style.display='none'; }
+
+  // Controls
+  function wantLeft(v){ leftHeld=v; }
+  function wantRight(v){ rightHeld=v; }
+  function wantJump(){ jumpBuffered=true; }
+  let leftHeld=false, rightHeld=false;
+
+  // Touch
+  btnLeft.addEventListener('touchstart', e=>{e.preventDefault(); wantLeft(true);});
+  btnLeft.addEventListener('touchend', e=>{e.preventDefault(); wantLeft(false);});
+  btnRight.addEventListener('touchstart', e=>{e.preventDefault(); wantRight(true);});
+  btnRight.addEventListener('touchend', e=>{e.preventDefault(); wantRight(false);});
+  btnJump.addEventListener('touchstart', e=>{e.preventDefault(); wantJump();});
+
+  // Click fallback
+  btnLeft.addEventListener('mousedown', ()=>wantLeft(true));
+  btnLeft.addEventListener('mouseup', ()=>wantLeft(false));
+  btnRight.addEventListener('mousedown', ()=>wantRight(true));
+  btnRight.addEventListener('mouseup', ()=>wantRight(false));
+  btnJump.addEventListener('click', ()=>wantJump());
+
+  // Keyboard
+  window.addEventListener('keydown', e=>{ if(e.code==='ArrowLeft' || e.code==='KeyA') wantLeft(true); if(e.code==='ArrowRight' || e.code==='KeyD') wantRight(true); if(e.code==='Space' || e.code==='ArrowUp') wantJump();});
+  window.addEventListener('keyup', e=>{ if(e.code==='ArrowLeft' || e.code==='KeyA') wantLeft(false); if(e.code==='ArrowRight' || e.code==='KeyD') wantRight(false);});
+
+  startBtn.addEventListener('click', ()=>{
+    setupCard.classList.add('hide');
+    openPanel(`<h2>Ready?</h2><p>Bottom-left: Jump • Bottom-right: Move ◄ ►</p><button class="btn" id="go">Start</button>`);
+    document.getElementById('go').addEventListener('click', ()=>{ closePanel(); reset(); requestAnimationFrame(loop); });
+  });
+
+  embedBtn.addEventListener('click', async ()=>{
+    try{
+      const input = document.createElement('input'); input.type='file'; input.accept='image/*';
+      input.onchange = async () => {
+        const f = input.files && input.files[0]; if(!f) return;
+        const dataUrl = await fileToDataURL(f);
+        playerDataURL = dataUrl; localStorage.setItem('depro_player_img', dataUrl);
+        playerImg.src = playerDataURL; errEl.textContent='Photo embedded ✔';
+      };
+      input.click();
+    }catch(e){ errEl.textContent='Failed to embed: '+e.message; }
+  });
+
+  clearBtn.addEventListener('click', ()=>{ localStorage.removeItem('depro_player_img'); playerDataURL = playerImg.src = 'data:image/svg+xml;utf8,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="220"><rect width="100%" height="100%" fill="#dde9ff"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="Arial" font-size="16" fill="#1f2937">Embed Depro Photo</text></svg>'); errEl.textContent='Photo reset.'; });
+
+  exportBtn.addEventListener('click', ()=>{
+    const html = composeHTML(playerDataURL);
+    const blob = new Blob([html], {type:'text/html'});
+    const a = document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='Depro-Birthday-Runner.html'; a.click();
+  });
+
+  function fileToDataURL(file){
+    return new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); });
+  }
+
+  function loop(ts){
+    if(!running) return; const dt = Math.min(32, ts-(tPrev||ts)); tPrev=ts; // ms per frame
+
+    // Background
+    ctx.clearRect(0,0,W,H); drawBackground();
+
+    // Movement controls
+    if(leftHeld)  player.vx = Math.max(player.vx - 0.5, -4.2);
+    if(rightHeld) player.vx = Math.min(player.vx + 0.5,  4.2);
+    if(!leftHeld && !rightHeld) player.vx *= 0.85;
+
+    // Apply physics
+    player.vy += 0.60; player.x += player.vx; player.y += player.vy;
+
+    // Boundaries
+    if(player.x < 10) { player.x = 10; player.vx = 0; }
+    if(player.x + player.w > W-10) { player.x = W-10 - player.w; player.vx = 0; }
+
+    // Ground + coyote
+    const gY = groundY();
+    if(player.y + player.h >= gY){
+      if(!player.onGround){ player.onGround=true; coyoteLeft=120; }
+      player.y = gY - player.h; player.vy = 0;
+    } else { player.onGround=false; if(coyoteLeft>0) coyoteLeft -= dt; }
+
+    // Jump buffering
+    if(jumpBuffered){
+      if(player.onGround || coyoteLeft>0){ player.vy = -14.2; player.onGround=false; coyoteLeft=0; }
+      jumpBuffered=false;
+    }
+
+    // Draw player
+    const px=player.x, py=player.y, pw=player.w, ph=player.h;
+    ctx.fillStyle='rgba(0,0,0,.15)'; ctx.beginPath(); ctx.ellipse(px+pw/2, gY+8, pw*0.45, 8, 0, 0, Math.PI*2); ctx.fill();
+    ctx.drawImage(playerImg, px, py, pw, ph);
+
+    // Obstacles spawning
+    nextSpawn -= dt;
+    if(nextSpawn<=0){ spawnObstacle(); nextSpawn = 1200 + Math.random()*1200; } // 1.2s–2.4s
+
+    // Move & draw obstacles
+    ctx.fillStyle = '#8b5a2b';
+    for(let i=obstacles.length-1;i>=0;i--){
+      const o = obstacles[i]; o.x -= 3.4; ctx.fillRect(o.x,o.y,o.w,o.h);
+      // collision AABB
+      if(px < o.x+o.w && px+pw > o.x && py < o.y+o.h && py+ph > o.y){ return endGame(false); }
+      if(o.x + o.w < -20) obstacles.splice(i,1);
+    }
+
+    // Score and finish check
+    score += dt * 0.03; // ~30 per sec
+    if(score >= 500){ score=500; scoreEl.textContent=500; return endGame(true); }
+    scoreEl.textContent = Math.floor(score);
+
+    requestAnimationFrame(loop);
+  }
+
+  function endGame(birthday){
+    running=false; gameOver=true; const final=Math.floor(score);
+    if(final>best){ best=final; localStorage.setItem('depro_best', String(best)); bestEl.textContent=best; }
+    if(birthday){
+      openPanel(`<h2 style="margin-bottom:8px;">Happy Birthday Depro 🎉</h2>
+        <p>You reached <b>${final}</b> — the game is finished!</p>
+        <img src="${playerDataURL}" alt="Depro" style="width:230px;height:270px;object-fit:cover;border-radius:16px;box-shadow:0 10px 24px rgba(0,0,0,.18);margin:12px auto;display:block;"/>
+        <div style="display:flex;gap:8px;justify-content:center;">
+          <button class="btn" id="again">Play Again</button>
+          <button class="btn-ghost" id="menu">Change Photo</button>
+        </div>`);
+    } else {
+      openPanel(`<h2>Game Over</h2><p>Your score: <b>${final}</b></p><div style="display:flex;gap:8px;justify-content:center;"><button class="btn" id="again">Try Again</button><button class="btn-ghost" id="menu">Change Photo</button></div>`);
+    }
+    document.getElementById('again').addEventListener('click', ()=>{ closePanel(); reset(); requestAnimationFrame(loop); });
+    document.getElementById('menu').addEventListener('click', ()=>{ closePanel(); setupCard.classList.remove('hide'); });
+  }
+
+  // Utility: rebuild a single-file HTML with the current embedded image
+  function composeHTML(imgData){
+    const tpl = document.documentElement.outerHTML
+      .replace(/<title>[\s\S]*?<\/title>/, '<title>Depro Birthday Runner — Gift</title>')
+      .replace(/playerDataURL = [\s\S]*?;\n/, `playerDataURL = '${imgEscape(imgData)}';\n`)
+      .replace(/localStorage\.getItem\('depro_player_img'\)[\s\S]*?\) \|\| \([\s\S]*?\);/, `localStorage.getItem('depro_player_img') || '${imgEscape(imgData)}';`);
+    return '<!DOCTYPE html>\n' + tpl;
+  }
+  function imgEscape(s){ return s.replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
+
+  // Start placeholder clouds
+  for(let i=0;i<2;i++) spawnCloud();
+})();
+</script>
+</body>
+</html>
